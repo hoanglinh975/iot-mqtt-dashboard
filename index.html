@@ -1,17 +1,16 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Hệ Thống Giám Sát & Điều Khiển IoT - MQTT Dashboard</title>
-  <!-- Thư viện MQTT over WebSocket & Chart.js -->
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>IoT Cloud Monitor (ESP8266 + Arduino I2C + MQTT + SQL)</title>
   <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <style>
     :root {
       --bg: #0f172a;
       --card: #1e293b;
-      --border: #334155;
       --text: #f8fafc;
       --muted: #94a3b8;
       --primary: #3b82f6;
@@ -20,101 +19,111 @@
       --warning: #f59e0b;
     }
     * { box-sizing: border-box; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
-    body { margin: 0; background: var(--bg); color: var(--text); }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 20px; }
+    .container { max-width: 1000px; margin: 0 auto; }
     header {
-      background: var(--card); border-bottom: 1px solid var(--border);
-      padding: 16px 24px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+      display: flex; justify-content: space-between; align-items: center;
+      padding-bottom: 15px; border-bottom: 1px solid #334155; margin-bottom: 20px; flex-wrap: wrap; gap: 10px;
     }
-    .brand { font-size: 1.2rem; font-weight: 700; display: flex; align-items: center; gap: 10px; }
-    .status-badge {
-      padding: 6px 14px; border-radius: 999px; font-size: 0.85rem; font-weight: 600;
-      background: rgba(239, 68, 68, 0.15); color: var(--danger); border: 1px solid var(--danger);
+    header h1 { margin: 0; font-size: 1.35rem; }
+    .status-group { display: flex; gap: 8px; flex-wrap: wrap; }
+    .badge {
+      padding: 6px 12px; border-radius: 20px; font-size: 0.85rem; font-weight: 600;
+      background: #334155; color: var(--muted);
     }
-    .status-badge.connected {
-      background: rgba(16, 185, 129, 0.15); color: var(--success); border-color: var(--success);
-    }
-    nav {
-      display: flex; gap: 8px; padding: 16px 24px 0; border-bottom: 1px solid var(--border); background: #131c31;
-    }
+    .badge.online { background: rgba(16, 185, 129, 0.2); color: var(--success); border: 1px solid var(--success); }
+    .badge.offline { background: rgba(239, 68, 68, 0.2); color: var(--danger); border: 1px solid var(--danger); }
+
+    .tabs { display: flex; gap: 10px; margin-bottom: 20px; border-bottom: 1px solid #334155; padding-bottom: 10px; }
     .tab-btn {
-      padding: 10px 20px; background: transparent; border: none; color: var(--muted);
-      font-size: 0.95rem; font-weight: 600; cursor: pointer; border-bottom: 3px solid transparent;
+      background: transparent; border: none; color: var(--muted); padding: 10px 18px;
+      cursor: pointer; font-size: 0.95rem; font-weight: 600; border-radius: 8px; transition: 0.2s;
     }
-    .tab-btn.active { color: var(--primary); border-bottom-color: var(--primary); }
-    .container { max-width: 1100px; margin: 24px auto; padding: 0 20px; }
+    .tab-btn:hover { background: #1e293b; color: var(--text); }
+    .tab-btn.active { background: var(--primary); color: #fff; }
     .tab-content { display: none; }
     .tab-content.active { display: block; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; }
+
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
     .card {
-      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px;
+      background: var(--card); border-radius: 12px; padding: 20px;
+      border: 1px solid #334155; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.2);
     }
-    .card h3 { margin: 0 0 12px; font-size: 0.95rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
-    .temp-value { font-size: 3.2rem; font-weight: 800; color: #38bdf8; margin: 10px 0; }
-    .temp-value.overheat { color: var(--danger); animation: pulse 1s infinite; }
-    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
-    .alert-box {
-      display: none; margin-top: 10px; padding: 8px 12px; border-radius: 8px;
-      background: rgba(239, 68, 68, 0.2); border: 1px solid var(--danger); color: #fca5a5; font-size: 0.9rem;
-    }
-    .led-indicator {
-      display: inline-flex; align-items: center; gap: 10px; font-size: 1.4rem; font-weight: 700; margin: 12px 0;
-    }
-    .dot { width: 18px; height: 18px; border-radius: 50%; background: #475569; }
-    .dot.on { background: #facc15; box-shadow: 0 0 16px #facc15; }
-    .btn-group { display: flex; gap: 12px; margin-top: 16px; }
+    .card h3 { margin-top: 0; font-size: 1rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+    .temp-value { font-size: 3.2rem; font-weight: 700; color: #38bdf8; margin: 15px 0; }
+    .temp-value.alert { color: var(--danger); }
+
+    .btn-group { display: flex; gap: 12px; margin-top: 15px; }
     .btn {
-      flex: 1; padding: 12px; border: none; border-radius: 8px; font-size: 1rem; font-weight: 600; cursor: pointer; transition: 0.2s;
+      flex: 1; padding: 12px; border: none; border-radius: 8px; font-size: 1rem;
+      font-weight: 600; cursor: pointer; transition: 0.2s; color: white;
     }
-    .btn-on { background: var(--success); color: #fff; }
+    .btn-on { background: var(--success); }
     .btn-on:hover { background: #059669; }
-    .btn-off { background: var(--danger); color: #fff; }
+    .btn-off { background: var(--danger); }
     .btn-off:hover { background: #dc2626; }
-    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-primary { background: var(--primary); }
     .btn-primary:hover { background: #2563eb; }
-    .form-group { margin-bottom: 16px; }
+
+    .led-indicator {
+      display: inline-block; width: 14px; height: 14px; border-radius: 50%;
+      background: #475569; margin-right: 8px; vertical-align: middle;
+    }
+    .led-indicator.on { background: var(--success); box-shadow: 0 0 12px var(--success); }
+
+    .form-group { margin-bottom: 15px; }
     .form-group label { display: block; margin-bottom: 6px; color: var(--muted); font-size: 0.9rem; }
     .form-group input {
-      width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border);
-      background: var(--bg); color: var(--text); font-size: 0.95rem;
+      width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #475569;
+      background: #0f172a; color: white; font-size: 0.95rem;
     }
-    .stats-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 20px; }
-    .stat-box { background: var(--bg); padding: 14px; border-radius: 8px; text-align: center; border: 1px solid var(--border); }
-    .stat-box span { display: block; font-size: 0.8rem; color: var(--muted); }
-    .stat-box strong { font-size: 1.4rem; color: #38bdf8; }
+
     .log-box {
-      background: #090d16; border: 1px solid var(--border); border-radius: 8px; padding: 12px;
-      height: 150px; overflow-y: auto; font-family: monospace; font-size: 0.85rem; color: #a5f3fc;
+      background: #090d16; padding: 12px; border-radius: 8px; height: 160px;
+      overflow-y: auto; font-family: monospace; font-size: 0.85rem; color: #a5b4fc;
+      border: 1px solid #334155;
     }
+    .stats-row { display: flex; justify-content: space-between; margin-bottom: 15px; gap: 10px; flex-wrap: wrap; }
+    .stat-box { background: #0f172a; padding: 12px 16px; border-radius: 8px; flex: 1; text-align: center; border: 1px solid #334155; }
+    .stat-box span { display: block; font-size: 0.8rem; color: var(--muted); }
+    .stat-box strong { font-size: 1.3rem; color: #38bdf8; }
+
+    table { width: 100%; border-collapse: collapse; margin-top: 15px; font-size: 0.9rem; }
+    th, td { padding: 10px; text-align: left; border-bottom: 1px solid #334155; }
+    th { color: var(--muted); background: #0f172a; }
   </style>
 </head>
 <body>
-
-<header>
-  <div class="brand">📡 IoT Cloud Monitor (ESP8266 + Arduino I2C + MQTT)</div>
-  <div id="connStatus" class="status-badge">● Đang kết nối Broker...</div>
-</header>
-
-<nav>
-  <button class="tab-btn active" onclick="switchTab('dashboard', this)">1. Dashboard (Điều khiển)</button>
-  <button class="tab-btn" onclick="switchTab('setup', this)">2. Setup (Cấu hình)</button>
-  <button class="tab-btn" onclick="switchTab('analysis', this)">3. Analysis (Phân tích)</button>
-</nav>
-
 <div class="container">
+  <header>
+    <h1>IoT Cloud Monitor (ESP8266 + Arduino I2C + MQTT + SQL)</h1>
+    <div class="status-group">
+      <div id="mqttStatus" class="badge offline">● Đang kết nối Broker...</div>
+      <div id="sqlStatus" class="badge offline">● SQL: Đang kiểm tra...</div>
+    </div>
+  </header>
+
+  <div class="tabs">
+    <button class="tab-btn active" onclick="switchTab('dashboard', this)">1. Dashboard (Điều khiển)</button>
+    <button class="tab-btn" onclick="switchTab('setup', this)">2. Setup (Cấu hình)</button>
+    <button class="tab-btn" onclick="switchTab('analysis', this)">3. Analysis (Phân tích & SQL)</button>
+  </div>
+
   <!-- TAB 1: DASHBOARD -->
   <div id="dashboard" class="tab-content active">
     <div class="grid">
       <div class="card">
         <h3>Nhiệt độ môi trường (DHT22)</h3>
         <div id="tempDisplay" class="temp-value">-- °C</div>
-        <div style="color: var(--muted); font-size: 0.85rem;">Ngưỡng cảnh báo hiện tại: <strong id="thresholdLabel">32.0</strong> °C</div>
-        <div id="overheatAlert" class="alert-box">⚠️ CẢNH BÁO: Nhiệt độ vượt ngưỡng cài đặt!</div>
+        <div style="color: var(--muted); font-size: 0.9rem;">
+          Ngưỡng cảnh báo hiện tại: <strong id="thresholdLabel">32.0</strong> °C
+        </div>
       </div>
 
       <div class="card">
         <h3>Điều khiển thiết bị (LED D13)</h3>
-        <div class="led-indicator">
-          <span id="ledDot" class="dot"></span>
+        <div style="margin: 18px 0; font-size: 1.1rem; font-weight: 600;">
+          <span id="ledDot" class="led-indicator"></span>
           <span id="ledText">TRẠNG THÁI: TẮT (OFF)</span>
         </div>
         <div class="btn-group">
@@ -125,61 +134,87 @@
     </div>
 
     <div class="card" style="margin-top: 20px;">
-      <h3>Nhật ký gói tin MQTT (Real-time Logs)</h3>
-      <div id="mqttLog" class="log-box"></div>
+      <h3>Nhật ký gói tin MQTT & Lưu trữ SQL</h3>
+      <div id="logBox" class="log-box"></div>
     </div>
   </div>
 
   <!-- TAB 2: SETUP -->
   <div id="setup" class="tab-content">
-    <div class="card" style="max-width: 600px;">
-      <h3>Cấu hình kết nối MQTT & Ngưỡng cảnh báo</h3>
+    <div class="card">
+      <h3>Cấu hình kết nối MQTT Broker & Cảnh báo</h3>
       <div class="form-group">
-        <label>MQTT Broker URL (WebSocket Secure - WSS)</label>
-        <input type="text" id="cfgBroker" value="wss://broker.emqx.io:8084/mqtt" />
+        <label>MQTT Broker WebSocket URL (WSS)</label>
+        <input type="text" id="cfgBroker" value="wss://broker.emqx.io:8084/mqtt">
       </div>
       <div class="form-group">
         <label>Topic nhận nhiệt độ (Subscribe)</label>
-        <input type="text" id="cfgTopicTemp" value="blud_iot/nhom1/temperature" />
+        <input type="text" id="cfgTopicTemp" value="blud_iot/nhom1/temperature">
       </div>
       <div class="form-group">
-        <label>Topic nhận trạng thái LED (Subscribe)</label>
-        <input type="text" id="cfgTopicLedSub" value="blud_iot/nhom1/led_status" />
+        <label>Topic điều khiển LED (Publish)</label>
+        <input type="text" id="cfgTopicLedPub" value="blud_iot/nhom1/led_control">
       </div>
       <div class="form-group">
-        <label>Topic gửi lệnh điều khiển LED (Publish)</label>
-        <input type="text" id="cfgTopicLedPub" value="blud_iot/nhom1/led_control" />
+        <label>Topic phản hồi trạng thái LED (Subscribe)</label>
+        <input type="text" id="cfgTopicLedSub" value="blud_iot/nhom1/led_status">
       </div>
       <div class="form-group">
         <label>Ngưỡng cảnh báo quá nhiệt (°C)</label>
-        <input type="number" step="0.5" id="cfgThreshold" value="32.0" />
+        <input type="number" step="0.5" id="cfgThreshold" value="32.0">
       </div>
       <button class="btn btn-primary" onclick="saveAndReconnect()">Lưu cấu hình & Kết nối lại</button>
     </div>
   </div>
 
-  <!-- TAB 3: ANALYSIS -->
+  <!-- TAB 3: ANALYSIS & SQL -->
   <div id="analysis" class="tab-content">
     <div class="card">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
-        <h3 style="margin: 0;">Biểu đồ biến thiên nhiệt độ theo thời gian thực</h3>
-        <button class="btn btn-primary" style="flex: unset; padding: 8px 14px; font-size: 0.85rem;" onclick="exportCSV()">⬇ Xuất dữ liệu CSV</button>
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; flex-wrap: wrap; gap: 10px;">
+        <h3 style="margin: 0;">Biểu đồ & Lịch sử dữ liệu từ PostgreSQL (Supabase)</h3>
+        <div style="display: flex; gap: 8px;">
+          <button class="btn btn-primary" style="flex: none; padding: 8px 16px; font-size: 0.85rem;" onclick="loadHistoryFromSQL()">Làm mới từ SQL</button>
+          <button class="btn btn-on" style="flex: none; padding: 8px 16px; font-size: 0.85rem;" onclick="exportCSV()">Xuất file CSV</button>
+        </div>
       </div>
+
       <div class="stats-row">
         <div class="stat-box"><span>Thấp nhất (Min)</span><strong id="statMin">-- °C</strong></div>
-        <div class="stat-box"><span>Trung bình (Avg)</span><strong id="statAvg">-- °C</strong></div>
         <div class="stat-box"><span>Cao nhất (Max)</span><strong id="statMax">-- °C</strong></div>
+        <div class="stat-box"><span>Trung bình (Avg)</span><strong id="statAvg">-- °C</strong></div>
+        <div class="stat-box"><span>Số bản ghi SQL</span><strong id="statCount">0</strong></div>
       </div>
-      <canvas id="tempChart" height="110"></canvas>
+
+      <canvas id="tempChart" height="100"></canvas>
+
+      <h3 style="margin-top: 25px;">10 bản ghi mới nhất trong bảng <code>sensor_logs</code></h3>
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Thời gian lưu (SQL)</th>
+            <th>Nhiệt độ (°C)</th>
+            <th>Trạng thái LED</th>
+          </tr>
+        </thead>
+        <tbody id="sqlTableBody">
+          <tr><td colspan="4" style="color: var(--muted);">Đang tải dữ liệu từ Supabase...</td></tr>
+        </tbody>
+      </table>
     </div>
   </div>
 </div>
 
 <script>
+  // CẤU HÌNH SUPABASE POSTGRESQL
+  const SUPABASE_URL = 'https://vzigfzcvndkmcvjhpybl.supabase.co';
+  const SUPABASE_KEY = 'sb_publishable_YZ0V0mofbamCWml4GCxLRA_slDnBgYJ';
+  const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
   let client = null;
+  let currentLedState = 'OFF';
   let tempHistory = [];
   let timeLabels = [];
-  let threshold = 32.0;
 
   // Khởi tạo biểu đồ Chart.js
   const ctx = document.getElementById('tempChart').getContext('2d');
@@ -188,119 +223,185 @@
     data: {
       labels: timeLabels,
       datasets: [{
-        label: 'Nhiệt độ (°C)',
+        label: 'Nhiệt độ cảm biến (°C)',
         data: tempHistory,
         borderColor: '#38bdf8',
         backgroundColor: 'rgba(56, 189, 248, 0.15)',
         borderWidth: 2,
-        tension: 0.3,
-        fill: true
+        fill: true,
+        tension: 0.3
       }]
     },
     options: {
       responsive: true,
       scales: {
-        x: { ticks: { color: '#94a3b8' }, grid: { color: '#1e293b' } },
+        x: { ticks: { color: '#94a3b8' }, grid: { color: '#334155' } },
         y: { ticks: { color: '#94a3b8' }, grid: { color: '#334155' } }
       },
       plugins: { legend: { labels: { color: '#f8fafc' } } }
     }
   });
 
-  function addLog(msg) {
-    const logBox = document.getElementById('mqttLog');
-    const time = new Date().toLocaleTimeString();
-    logBox.innerHTML = `[${time}] ${msg}<br>` + logBox.innerHTML;
-  }
-
   function switchTab(tabId, btn) {
     document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
     document.querySelectorAll('.tab-btn').forEach(el => el.classList.remove('active'));
     document.getElementById(tabId).classList.add('active');
     btn.classList.add('active');
+    if (tabId === 'analysis') loadHistoryFromSQL();
+  }
+
+  function addLog(msg) {
+    const box = document.getElementById('logBox');
+    const time = new Date().toLocaleTimeString('vi-VN');
+    box.innerHTML = `[${time}] ${msg}<br>` + box.innerHTML;
+  }
+
+  // Lưu bản ghi mới vào bảng sensor_logs trên Supabase
+  async function saveToSQL(tempVal, ledVal) {
+    const sqlBadge = document.getElementById('sqlStatus');
+    const { error } = await db.from('sensor_logs').insert([
+      { temperature: tempVal, led_status: ledVal }
+    ]);
+    if (error) {
+      sqlBadge.className = 'badge offline';
+      sqlBadge.innerText = '● SQL: Lỗi ghi dữ liệu';
+      addLog(`Lỗi SQL: ${error.message}`);
+    } else {
+      sqlBadge.className = 'badge online';
+      sqlBadge.innerText = '● SQL: Đã đồng bộ';
+      addLog(`Đã lưu SQL: ${tempVal}°C | LED: ${ledVal}`);
+    }
+  }
+
+  // Tải lịch sử dữ liệu từ bảng sensor_logs lên biểu đồ & bảng
+  async function loadHistoryFromSQL() {
+    const sqlBadge = document.getElementById('sqlStatus');
+    const { data, error } = await db
+      .from('sensor_logs')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(30);
+
+    if (error) {
+      sqlBadge.className = 'badge offline';
+      sqlBadge.innerText = '● SQL: Chưa kết nối';
+      document.getElementById('sqlTableBody').innerHTML =
+        `<tr><td colspan="4" style="color: #ef4444;">Lỗi truy vấn SQL: ${error.message}</td></tr>`;
+      return;
+    }
+
+    sqlBadge.className = 'badge online';
+    sqlBadge.innerText = '● SQL: Đã kết nối';
+
+    if (!data || data.length === 0) {
+      document.getElementById('sqlTableBody').innerHTML =
+        `<tr><td colspan="4" style="color: var(--muted);">Chưa có dữ liệu trong bảng sensor_logs.</td></tr>`;
+      return;
+    }
+
+    // Cập nhật bảng 10 dòng mới nhất
+    const tbody = document.getElementById('sqlTableBody');
+    tbody.innerHTML = data.slice(0, 10).map(row => {
+      const t = new Date(row.created_at).toLocaleString('vi-VN');
+      return `<tr>
+        <td>#${row.id}</td>
+        <td>${t}</td>
+        <td><strong>${Number(row.temperature).toFixed(1)} °C</strong></td>
+        <td>${row.led_status || '--'}</td>
+      </tr>`;
+    }).join('');
+
+    // Đảo ngược thứ tự thời gian để vẽ biểu đồ từ trái sang phải
+    const ordered = [...data].reverse();
+    timeLabels.length = 0;
+    tempHistory.length = 0;
+
+    ordered.forEach(row => {
+      timeLabels.push(new Date(row.created_at).toLocaleTimeString('vi-VN'));
+      tempHistory.push(Number(row.temperature));
+    });
+
+    tempChart.update();
+    updateStats();
+  }
+
+  function updateStats() {
+    if (tempHistory.length === 0) return;
+    const min = Math.min(...tempHistory).toFixed(1);
+    const max = Math.max(...tempHistory).toFixed(1);
+    const avg = (tempHistory.reduce((a, b) => a + b, 0) / tempHistory.length).toFixed(1);
+    document.getElementById('statMin').innerText = min + ' °C';
+    document.getElementById('statMax').innerText = max + ' °C';
+    document.getElementById('statAvg').innerText = avg + ' °C';
+    document.getElementById('statCount').innerText = tempHistory.length;
   }
 
   function connectMQTT() {
-    if (client) client.end(true);
+    if (client) client.end();
 
     const brokerUrl = document.getElementById('cfgBroker').value.trim();
     const topicTemp = document.getElementById('cfgTopicTemp').value.trim();
     const topicLedSub = document.getElementById('cfgTopicLedSub').value.trim();
-    threshold = parseFloat(document.getElementById('cfgThreshold').value) || 32.0;
-    document.getElementById('thresholdLabel').innerText = threshold.toFixed(1);
+    const statusBadge = document.getElementById('mqttStatus');
 
-    const statusEl = document.getElementById('connStatus');
-    statusEl.className = 'status-badge';
-    statusEl.innerText = '● Đang kết nối Broker...';
+    statusBadge.className = 'badge offline';
+    statusBadge.innerText = '● Đang kết nối Broker...';
 
-    const clientId = 'web_iot_' + Math.random().toString(16).substr(2, 6);
-    client = mqtt.connect(brokerUrl, { clientId });
-
-    client.on('connect', () => {
-      statusEl.className = 'status-badge connected';
-      statusEl.innerText = '● Đã kết nối MQTT Broker';
-      addLog(`Kết nối thành công tới ${brokerUrl}`);
-      client.subscribe([topicTemp, topicLedSub]);
-      addLog(`Đã Subscribe: ${topicTemp} & ${topicLedSub}`);
+    client = mqtt.connect(brokerUrl, {
+      clientId: 'web_iot_' + Math.random().toString(16).substr(2, 8),
+      clean: true,
+      reconnectPeriod: 3000
     });
 
-    client.on('message', (topic, payload) => {
-      const msg = payload.toString();
-      addLog(`Nhận [${topic}]: ${msg}`);
+    client.on('connect', () => {
+      statusBadge.className = 'badge online';
+      statusBadge.innerText = '● Đã kết nối MQTT Broker';
+      addLog('Kết nối thành công tới ' + brokerUrl);
+      client.subscribe([topicTemp, topicLedSub]);
+    });
+
+    client.on('message', (topic, message) => {
+      const payload = message.toString();
+      const threshold = parseFloat(document.getElementById('cfgThreshold').value);
+      document.getElementById('thresholdLabel').innerText = threshold.toFixed(1);
 
       if (topic === topicTemp) {
-        const val = parseFloat(msg);
-        if (!isNaN(val)) updateTemperature(val);
+        const temp = parseFloat(payload);
+        if (!isNaN(temp)) {
+          const tempEl = document.getElementById('tempDisplay');
+          tempEl.innerText = temp.toFixed(1) + ' °C';
+          tempEl.className = temp >= threshold ? 'temp-value alert' : 'temp-value';
+
+          const now = new Date().toLocaleTimeString('vi-VN');
+          timeLabels.push(now);
+          tempHistory.push(temp);
+          if (timeLabels.length > 30) { timeLabels.shift(); tempHistory.shift(); }
+          tempChart.update();
+          updateStats();
+
+          // Tự động ghi xuống cơ sở dữ liệu PostgreSQL
+          saveToSQL(temp, currentLedState);
+        }
       } else if (topic === topicLedSub) {
-        updateLedUI(msg.toUpperCase() === 'ON' || msg === '1' || msg.toLowerCase() === 'true');
+        currentLedState = payload;
+        const dot = document.getElementById('ledDot');
+        const txt = document.getElementById('ledText');
+        if (payload === 'ON') {
+          dot.classList.add('on');
+          txt.innerText = 'TRẠNG THÁI: ĐANG BẬT (ON)';
+        } else {
+          dot.classList.remove('on');
+          txt.innerText = 'TRẠNG THÁI: TẮT (OFF)';
+        }
+        addLog(`Phản hồi LED: ${payload}`);
       }
     });
 
     client.on('error', (err) => {
-      addLog(`Lỗi kết nối: ${err.message}`);
+      statusBadge.className = 'badge offline';
+      statusBadge.innerText = '● Lỗi kết nối MQTT';
+      addLog('Lỗi MQTT: ' + err.message);
     });
-  }
-
-  function updateTemperature(val) {
-    const tempEl = document.getElementById('tempDisplay');
-    const alertEl = document.getElementById('overheatAlert');
-    tempEl.innerText = `${val.toFixed(1)} °C`;
-
-    if (val >= threshold) {
-      tempEl.classList.add('overheat');
-      alertEl.style.display = 'block';
-    } else {
-      tempEl.classList.remove('overheat');
-      alertEl.style.display = 'none';
-    }
-
-    const now = new Date().toLocaleTimeString();
-    timeLabels.push(now);
-    tempHistory.push(val);
-    if (timeLabels.length > 25) {
-      timeLabels.shift();
-      tempHistory.shift();
-    }
-    tempChart.update();
-
-    const min = Math.min(...tempHistory);
-    const max = Math.max(...tempHistory);
-    const avg = tempHistory.reduce((a, b) => a + b, 0) / tempHistory.length;
-    document.getElementById('statMin').innerText = `${min.toFixed(1)} °C`;
-    document.getElementById('statMax').innerText = `${max.toFixed(1)} °C`;
-    document.getElementById('statAvg').innerText = `${avg.toFixed(1)} °C`;
-  }
-
-  function updateLedUI(isOn) {
-    const dot = document.getElementById('ledDot');
-    const text = document.getElementById('ledText');
-    if (isOn) {
-      dot.classList.add('on');
-      text.innerText = 'TRẠNG THÁI: ĐANG BẬT (ON)';
-    } else {
-      dot.classList.remove('on');
-      text.innerText = 'TRẠNG THÁI: TẮT (OFF)';
-    }
   }
 
   function sendLedCommand(cmd) {
@@ -325,12 +426,14 @@
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.download = 'du_lieu_nhiet_do_iot.csv';
+    link.download = 'du_lieu_nhiet_do_iot_sql.csv';
     link.click();
   }
 
-  // Tự động kết nối khi mở trang
-  window.onload = connectMQTT;
+  window.onload = () => {
+    connectMQTT();
+    loadHistoryFromSQL();
+  };
 </script>
 </body>
 </html>
